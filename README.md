@@ -100,7 +100,8 @@ dotnet publish src/ByteBote/ByteBote.csproj -c Release -r win-x64 --self-contain
 Die fertige Datei liegt dann unter `publish/ByteBote.exe`.
 
 Jeder Push auf `main` baut die `.exe` automatisch (GitHub Actions → Artefakt „ByteBote“).
-Ein Tag `v*` (z. B. `v1.0.1`) erstellt zusätzlich ein Release mit der `.exe` zum Download.
+Wird auf GitHub ein **Release veröffentlicht**, hängt der Workflow `ByteBote.exe` automatisch daran an.
+Für ein bestehendes Release: Actions → Build → „Run workflow“ und den Tag eintragen.
 
 ### Projektstruktur
 

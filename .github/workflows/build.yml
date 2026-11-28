@@ -3,9 +3,17 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
+  # Release auf GitHub veröffentlichen → ByteBote.exe wird automatisch angehängt
+  release:
+    types: [published]
+  # Von Hand starten, z. B. um die .exe an ein bestehendes Release anzuhängen
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release-Tag, an das die .exe angehängt wird (leer = nur bauen)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -15,6 +23,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -38,9 +48,9 @@ jobs:
           name: ByteBote
           path: publish/ByteBote.exe
 
-      - name: Release erstellen
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: An Release anhängen
+        if: github.event_name == 'release' || inputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.event.release.tag_name }}
           files: publish/ByteBote.exe
-          generate_release_notes: true
