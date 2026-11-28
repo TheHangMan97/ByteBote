@@ -8,8 +8,8 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Version>1.0.0</Version>
     <Authors>TheHangMan97</Authors>
-    <Product>PC-Umzug</Product>
-    <Description>Daten einfach vom alten auf den neuen Windows-PC übertragen.</Description>
+    <Product>ByteBote</Product>
+    <Description>ByteBote – bringt deine Daten sicher vom alten auf den neuen Windows-PC.</Description>
     <Copyright>MIT License</Copyright>
     <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
   </PropertyGroup>
