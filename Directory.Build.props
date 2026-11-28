@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- erlaubt das Bauen auch unter Linux/macOS (z. B. für Tests) -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Version>1.0.0</Version>
+    <Authors>TheHangMan97</Authors>
+    <Product>PC-Umzug</Product>
+    <Description>Daten einfach vom alten auf den neuen Windows-PC übertragen.</Description>
+    <Copyright>MIT License</Copyright>
+    <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>
