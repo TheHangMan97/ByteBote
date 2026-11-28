@@ -29,7 +29,7 @@ internal sealed class StepProgress(IProgress<OperationProgress> target) : IProgr
         _step = step;
         _count = count;
         _title = title;
-        target.Report(new OperationProgress(_step, _count, _title, _last with { CurrentFile = null }));
+        target.Report(new OperationProgress(_step, _count, _title, _last with { CurrentFile = null, WaitingFor = null }));
     }
 
     public void Report(CopyProgress value)
@@ -53,19 +53,25 @@ public static class BackupService
         using var log = new OperationLog(Path.Combine(backupRoot, "Protokoll_Sicherung.txt"), uiLog);
         result.LogPath = log.FilePath;
 
-        var manifest = new BackupManifest
+        // Unvollständige Sicherung im selben Ordner? Dann fortsetzen – bereits kopierte Dateien werden übersprungen.
+        var manifest = TryLoadManifest(backupRoot);
+        bool resumed = manifest != null;
+        manifest ??= new BackupManifest
         {
-            ToolVersion = AppInfo.Version,
             CreatedAt = DateTime.Now,
             ComputerName = Environment.MachineName,
             UserName = profile.UserName,
             ProfilePath = profile.ProfilePath,
-            WindowsVersion = SystemHelper.WindowsVersion(),
         };
+        manifest.ToolVersion = AppInfo.Version;
+        manifest.WindowsVersion = SystemHelper.WindowsVersion();
+        manifest.Complete = false;
         manifest.Save(backupRoot);
         WriteReadme(backupRoot);
 
-        log.Info($"Sicherung von PC „{manifest.ComputerName}“, Benutzer „{profile.UserName}“ nach {backupRoot}");
+        log.Info(resumed
+            ? $"Setze unvollständige Sicherung vom {manifest.CreatedAt:dd.MM.yyyy HH:mm} fort ({backupRoot}). Bereits gesicherte Dateien werden übersprungen."
+            : $"Sicherung von PC „{manifest.ComputerName}“, Benutzer „{profile.UserName}“ nach {backupRoot}");
         var ctx = new BackupContext { Profile = profile, BackupRoot = backupRoot, Log = log, Manifest = manifest };
         var steps = new StepProgress(progress);
         var engine = new CopyEngine(estimatedBytes, steps, log, ct);
@@ -88,6 +94,13 @@ public static class BackupService
                 r.Cancelled = true;
                 result.Cancelled = true;
             }
+            catch (DriveLostException ex)
+            {
+                r.Cancelled = true;
+                result.Cancelled = true;
+                result.AbortReason = ex.Message;
+                log.Error(ex.Message);
+            }
             catch (Exception ex)
             {
                 r.Failed = true;
@@ -96,26 +109,57 @@ public static class BackupService
             }
 
             LogSummary(log, r);
+            manifest.Items.RemoveAll(m => m.Id == item.Id);
             manifest.Items.Add(new ManifestItem
             {
                 Id = item.Id,
                 Title = item.Title,
-                SizeBytes = r.Stats.BytesCopied,
-                FileCount = r.Stats.FilesCopied,
+                SizeBytes = r.Stats.BytesCopied + r.Stats.BytesUnchanged,
+                FileCount = r.Stats.FilesCopied + r.Stats.FilesUnchanged,
                 Complete = !r.Cancelled && !r.Failed,
                 Data = item.GetManifestData(),
             });
-            manifest.Save(backupRoot);
+            TrySave(manifest, backupRoot, log);
             if (result.Cancelled) break;
         }
 
         manifest.Complete = !result.Cancelled;
-        manifest.Save(backupRoot);
+        TrySave(manifest, backupRoot, log);
         result.Finished = DateTime.Now;
-        log.Info(result.Cancelled ? "Sicherung abgebrochen." : $"Sicherung abgeschlossen: {Format.Bytes(result.BytesCopied)} in {Format.Duration(result.Finished - result.Started)}.");
+        log.Info(result.AbortReason != null
+            ? "Sicherung unterbrochen. Externe Festplatte wieder anschließen und ByteBote erneut starten – die Sicherung kann dann fortgesetzt werden."
+            : result.Cancelled ? "Sicherung abgebrochen." : $"Sicherung abgeschlossen: {Format.Bytes(result.BytesCopied)} in {Format.Duration(result.Finished - result.Started)}.");
         result.ReportPath = ReportWriter.Write(result, manifest, Path.Combine(backupRoot, "Bericht_Sicherung.html"));
         return result;
     }
+
+    private static BackupManifest? TryLoadManifest(string backupRoot)
+    {
+        string file = Path.Combine(backupRoot, BackupManifest.FileName);
+        try { return File.Exists(file) ? BackupManifest.Load(file) : null; }
+        catch { return null; }
+    }
+
+    private static void TrySave(BackupManifest manifest, string backupRoot, OperationLog log)
+    {
+        try
+        {
+            manifest.Save(backupRoot);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Sicherungsbeschreibung konnte nicht gespeichert werden: {ex.Message}");
+        }
+    }
+
+    /// <summary>Unvollständige Sicherung desselben PCs/Benutzers auf dem Ziel (zum Fortsetzen).</summary>
+    public static (string Root, BackupManifest Manifest)? FindResumable(string target, string computerName, string userName) =>
+        RestoreService.FindBackups([target])
+            .Where(b => !b.Manifest.Complete &&
+                        b.Manifest.ComputerName.Equals(computerName, StringComparison.OrdinalIgnoreCase) &&
+                        b.Manifest.UserName.Equals(userName, StringComparison.OrdinalIgnoreCase))
+            .Select(b => ((string, BackupManifest)?)b)
+            .FirstOrDefault();
 
     private static void WriteReadme(string root)
     {
@@ -202,6 +246,13 @@ public static class RestoreService
             {
                 r.Cancelled = true;
                 result.Cancelled = true;
+            }
+            catch (DriveLostException ex)
+            {
+                r.Cancelled = true;
+                result.Cancelled = true;
+                result.AbortReason = ex.Message;
+                log.Error(ex.Message);
             }
             catch (Exception ex)
             {

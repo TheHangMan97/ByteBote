@@ -2,32 +2,37 @@ using System.Text;
 
 namespace ByteBote.Core;
 
-/// <summary>Protokoll: schreibt in eine Datei und (optional) an die Oberfläche.</summary>
+/// <summary>
+/// Protokoll: schreibt in eine Datei und (optional) an die Oberfläche.
+/// Darf niemals den eigentlichen Vorgang stoppen – auch nicht, wenn das Laufwerk mit der Protokolldatei verschwindet.
+/// </summary>
 public sealed class OperationLog : IDisposable
 {
-    private readonly StreamWriter? _file;
+    private static readonly Encoding Utf8Bom = new UTF8Encoding(true);
     private readonly IProgress<string>? _ui;
     private readonly object _lock = new();
+    private StreamWriter? _file;
+    private bool _broken;
 
     public string? FilePath { get; }
 
     public OperationLog(string? filePath, IProgress<string>? ui)
     {
         _ui = ui;
-        if (filePath != null)
+        if (filePath == null) return;
+        try
         {
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-                _file = new StreamWriter(filePath, append: true, new UTF8Encoding(true)) { AutoFlush = true };
-                FilePath = filePath;
-            }
-            catch
-            {
-                _file = null;
-            }
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+            _file = Open(filePath);
+            FilePath = filePath;
+        }
+        catch
+        {
+            _file = null;
         }
     }
+
+    private static StreamWriter Open(string path) => new(path, append: true, Utf8Bom) { AutoFlush = true };
 
     public void Info(string message) => Write("", message, toUi: true);
     public void Warn(string message) => Write("WARNUNG: ", message, toUi: true);
@@ -41,13 +46,34 @@ public sealed class OperationLog : IDisposable
         string line = $"{DateTime.Now:HH:mm:ss}  {prefix}{message}";
         lock (_lock)
         {
-            try { _file?.WriteLine(line); } catch { /* Protokoll darf nie den Vorgang stoppen */ }
+            if (FilePath != null)
+            {
+                try
+                {
+                    // Nach einem Fehler (z. B. Festplatte kurz getrennt) die Datei neu öffnen
+                    if (_broken || _file == null)
+                    {
+                        try { _file?.Dispose(); } catch { /* ungültiger Handle */ }
+                        _file = Open(FilePath);
+                        _broken = false;
+                    }
+                    _file.WriteLine(line);
+                }
+                catch
+                {
+                    _broken = true;
+                }
+            }
         }
         if (toUi) _ui?.Report(line);
     }
 
     public void Dispose()
     {
-        lock (_lock) _file?.Dispose();
+        lock (_lock)
+        {
+            try { _file?.Dispose(); } catch { /* Laufwerk evtl. weg – egal */ }
+            _file = null;
+        }
     }
 }

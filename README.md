@@ -61,6 +61,9 @@ Am Ende öffnet sich jeweils ein **HTML-Bericht** mit Übersicht, Problemen und 
   normalen Dateien bestimmt man selbst, ob vorhandene Dateien überschrieben werden (Standard: nur fehlende und neuere).
 - Geöffnete/gesperrte Dateien werden übersprungen und im Bericht aufgelistet, Verknüpfungen (Junctions) nicht verfolgt.
 - Während des Kopierens geht der PC nicht in den Standby.
+- **Festplatte kurz getrennt?** ByteBote wartet bis zu 2 Minuten, bis sie wieder da ist, und macht dann automatisch weiter.
+  Bleibt sie weg, wird sauber abgebrochen – beim nächsten Start bietet ByteBote an, die **Sicherung fortzusetzen**
+  (bereits kopierte Dateien werden übersprungen).
 - ⚠️ Die Sicherung enthält **WLAN-Passwörter im Klartext** (und ggf. Firefox-Profile). Festplatte sicher aufbewahren
   bzw. die Sicherung nach erfolgreichem Umzug löschen.
 

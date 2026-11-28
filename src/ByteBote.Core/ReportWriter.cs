@@ -56,7 +56,8 @@ public static class ReportWriter
         sb.Append($"<header><h1>{E(title)}</h1><p>{r.Started:dd.MM.yyyy, HH:mm} Uhr</p></header><main>");
 
         string statusClass = r.Cancelled ? "err" : r.HasWarnings ? "warn" : "ok";
-        string statusText = r.Cancelled ? "Abgebrochen – nicht alles wurde übertragen"
+        string statusText = r.AbortReason != null ? "Unterbrochen – " + r.AbortReason
+            : r.Cancelled ? "Abgebrochen – nicht alles wurde übertragen"
             : r.HasWarnings ? "Abgeschlossen – mit Hinweisen (siehe unten)"
             : "Erfolgreich abgeschlossen";
         sb.Append($"<div class=\"card\"><div class=\"status {statusClass}\">{E(statusText)}</div><dl style=\"margin-top:10px\">");
@@ -103,7 +104,12 @@ public static class ReportWriter
         }
 
         sb.Append("<h2>Noch zu tun</h2><div class=\"card\"><ul class=\"todo\">");
-        if (!r.IsRestore)
+        if (!r.IsRestore && r.Cancelled)
+        {
+            sb.Append("<li><b>Sicherung fortsetzen:</b> Festplatte (wieder) anschließen, ByteBote starten, „Alten PC sichern“ wählen und dasselbe Ziel auswählen – ByteBote bietet dann an, die Sicherung fortzusetzen. Bereits kopierte Dateien werden übersprungen.</li>");
+            sb.Append("<li>Bricht die Verbindung zur Festplatte öfter ab: anderen USB-Anschluss direkt am PC verwenden (keinen Hub), anderes Kabel probieren, Laptop ans Netzteil.</li>");
+        }
+        else if (!r.IsRestore)
         {
             sb.Append("<li>Festplatte an den neuen PC anschließen, <b>ByteBote.exe</b> starten und „Neuen PC einrichten“ wählen.</li>");
             sb.Append("<li>Browser-Passwörter: vorher Synchronisierung aktivieren (Google-/Microsoft-Konto) oder Passwörter exportieren.</li>");

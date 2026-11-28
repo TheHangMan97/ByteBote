@@ -23,6 +23,7 @@ public sealed class CopyStats
     public long BytesCopied { get; set; }
     /// <summary>Ziel war bereits identisch.</summary>
     public long FilesUnchanged { get; set; }
+    public long BytesUnchanged { get; set; }
     /// <summary>Ziel existierte und wurde laut Konfliktregel behalten.</summary>
     public long FilesKeptExisting { get; set; }
     /// <summary>Nur in OneDrive (Cloud) vorhanden, nicht lokal.</summary>
@@ -41,6 +42,7 @@ public sealed class CopyStats
         FilesCopied += other.FilesCopied;
         BytesCopied += other.BytesCopied;
         FilesUnchanged += other.FilesUnchanged;
+        BytesUnchanged += other.BytesUnchanged;
         FilesKeptExisting += other.FilesKeptExisting;
         FilesCloudOnly += other.FilesCloudOnly;
         FilesFailed += other.FilesFailed;
@@ -58,7 +60,16 @@ public sealed class MeasureResult
     public long CloudOnlyFiles { get; set; }
 }
 
-public readonly record struct CopyProgress(long BytesDone, long BytesTotal, long FilesDone, string? CurrentFile);
+public readonly record struct CopyProgress(long BytesDone, long BytesTotal, long FilesDone, string? CurrentFile, string? WaitingFor = null);
+
+/// <summary>Ein Laufwerk (meist die externe Festplatte) ist während des Kopierens verschwunden und nicht zurückgekommen.</summary>
+public sealed class DriveLostException(string drive, bool isTarget)
+    : IOException($"Das Laufwerk {drive} ist nicht mehr erreichbar ({(isTarget ? "Ziel" : "Quelle")}). " +
+                  "Wurde die externe Festplatte getrennt oder hat sie kurz die Verbindung verloren?")
+{
+    public string Drive { get; } = drive;
+    public bool IsTarget { get; } = isTarget;
+}
 
 /// <summary>
 /// Kopiert Dateien mit Fortschrittsanzeige. Gesperrte/unlesbare Dateien werden protokolliert und übersprungen,
@@ -84,6 +95,12 @@ public sealed class CopyEngine
 
     public long BytesTotal { get; set; }
     public long BytesDone => _bytesDone;
+
+    /// <summary>So lange wird auf ein verschwundenes Laufwerk gewartet, bevor abgebrochen wird.</summary>
+    public TimeSpan DriveWaitTimeout { get; set; } = TimeSpan.FromMinutes(2);
+    internal TimeSpan DrivePollInterval { get; set; } = TimeSpan.FromSeconds(2);
+    /// <summary>Prüft, ob ein Laufwerks-Stammverzeichnis erreichbar ist (für Tests austauschbar).</summary>
+    internal Func<string, bool> RootExists { get; set; } = Directory.Exists;
 
     public CopyEngine(long bytesTotal, IProgress<CopyProgress>? progress, OperationLog? log, CancellationToken ct)
     {
@@ -136,7 +153,15 @@ public sealed class CopyEngine
                 continue;
             }
 
-            foreach (var (file, relative) in Enumerate(job, msg => { stats.AddError(msg); _log?.Warn(msg); }, _ct))
+            void OnEnumerateError(string msg)
+            {
+                // Ordner nicht lesbar, weil die Festplatte weg ist? Dann warten statt Fehler sammeln.
+                if (FindLostDrive(job.Source, job.Destination) is { } lost) WaitForDrive(lost.Root, lost.IsTarget);
+                stats.AddError(msg);
+                _log?.Warn(msg);
+            }
+
+            foreach (var (file, relative) in Enumerate(job, OnEnumerateError, _ct))
             {
                 string dest = job.IsSingleFile ? job.Destination : Path.Combine(job.Destination, relative);
                 ProcessFile(file, dest, mode, stats);
@@ -231,48 +256,93 @@ public sealed class CopyEngine
         }
 
         long length = src.Length;
-        long written = 0;
         _currentFile = src.FullName;
-        try
+        for (int attempt = 0; ; attempt++)
         {
-            var existing = new FileInfo(dest);
-            if (existing.Exists)
+            long written = 0;
+            try
             {
-                bool same = existing.Length == length &&
-                            Math.Abs((existing.LastWriteTimeUtc - src.LastWriteTimeUtc).TotalSeconds) <= 2;
-                if (same)
+                var existing = new FileInfo(dest);
+                if (existing.Exists)
                 {
-                    stats.FilesUnchanged++;
-                    Advance(length);
-                    return;
+                    bool same = existing.Length == length &&
+                                Math.Abs((existing.LastWriteTimeUtc - src.LastWriteTimeUtc).TotalSeconds) <= 2;
+                    if (same)
+                    {
+                        stats.FilesUnchanged++;
+                        stats.BytesUnchanged += length;
+                        Advance(length);
+                        return;
+                    }
+                    bool keep = mode == ConflictMode.SkipExisting ||
+                                (mode == ConflictMode.NewerOrMissing && src.LastWriteTimeUtc <= existing.LastWriteTimeUtc.AddSeconds(2));
+                    if (keep)
+                    {
+                        stats.FilesKeptExisting++;
+                        _log?.Detail($"Vorhandene Datei behalten: {dest}");
+                        Advance(length);
+                        return;
+                    }
                 }
-                bool keep = mode == ConflictMode.SkipExisting ||
-                            (mode == ConflictMode.NewerOrMissing && src.LastWriteTimeUtc <= existing.LastWriteTimeUtc.AddSeconds(2));
-                if (keep)
-                {
-                    stats.FilesKeptExisting++;
-                    _log?.Detail($"Vorhandene Datei behalten: {dest}");
-                    Advance(length);
-                    return;
-                }
-            }
 
-            CopyFileCore(src, dest, ref written);
-            stats.FilesCopied++;
-            stats.BytesCopied += written;
-            _filesDone++;
-            Advance(length - written); // falls sich die Datei während des Kopierens geändert hat
+                CopyFileCore(src, dest, ref written);
+                stats.FilesCopied++;
+                stats.BytesCopied += written;
+                _filesDone++;
+                Advance(length - written); // falls sich die Datei während des Kopierens geändert hat
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not DriveLostException)
+            {
+                // Ist die Festplatte weg? Dann warten, bis sie wieder da ist, und die Datei erneut versuchen.
+                if (attempt < 3 && FindLostDrive(src.FullName, dest) is { } lost)
+                {
+                    Advance(-written);
+                    WaitForDrive(lost.Root, lost.IsTarget);
+                    continue;
+                }
+                stats.AddError($"{src.FullName}: {ex.Message}");
+                _log?.Warn($"Nicht kopiert: {src.FullName} – {ex.Message}");
+                Advance(length - written);
+                return;
+            }
         }
-        catch (OperationCanceledException)
+    }
+
+    /// <summary>Gibt das Laufwerk zurück, das nicht mehr erreichbar ist (Quelle oder Ziel), sonst null.</summary>
+    private (string Root, bool IsTarget)? FindLostDrive(string source, string destination)
+    {
+        string? destRoot = SafeRoot(destination);
+        if (destRoot != null && !RootExists(destRoot)) return (destRoot, true);
+        string? srcRoot = SafeRoot(source);
+        if (srcRoot != null && !RootExists(srcRoot)) return (srcRoot, false);
+        return null;
+
+        static string? SafeRoot(string path)
         {
-            throw;
+            try { return Path.GetPathRoot(Path.GetFullPath(path)); } catch { return null; }
         }
-        catch (Exception ex)
+    }
+
+    /// <summary>Wartet, bis das Laufwerk wieder auftaucht – oder wirft <see cref="DriveLostException"/>.</summary>
+    private void WaitForDrive(string root, bool isTarget)
+    {
+        _log?.Warn($"Laufwerk {root} ist nicht mehr erreichbar – warte bis zu {Format.Duration(DriveWaitTimeout)}, ob es zurückkommt …");
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < DriveWaitTimeout)
         {
-            stats.AddError($"{src.FullName}: {ex.Message}");
-            _log?.Warn($"Nicht kopiert: {src.FullName} – {ex.Message}");
-            Advance(length - written);
+            _progress?.Report(new CopyProgress(_bytesDone, Math.Max(BytesTotal, _bytesDone), _filesDone, _currentFile, root));
+            if (_ct.WaitHandle.WaitOne(DrivePollInterval)) _ct.ThrowIfCancellationRequested();
+            if (RootExists(root))
+            {
+                // Windows braucht nach dem Wiederverbinden oft einen Moment, bis Schreiben klappt
+                if (_ct.WaitHandle.WaitOne(DrivePollInterval)) _ct.ThrowIfCancellationRequested();
+                _log?.Info($"Laufwerk {root} ist wieder da – es geht weiter.");
+                Report(force: true);
+                return;
+            }
         }
+        throw new DriveLostException(root, isTarget);
     }
 
     private void CopyFileCore(FileInfo src, string dest, ref long written)

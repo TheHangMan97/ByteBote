@@ -75,6 +75,8 @@ public sealed class OperationResult
     public DateTime Started { get; init; } = DateTime.Now;
     public DateTime Finished { get; set; }
     public bool Cancelled { get; set; }
+    /// <summary>Grund für einen Abbruch, den nicht der Benutzer ausgelöst hat (z. B. Festplatte getrennt).</summary>
+    public string? AbortReason { get; set; }
     public string? ReportPath { get; set; }
     public string? LogPath { get; set; }
     /// <summary>Für die Wiederherstellung: Zielordner "Vom alten PC".</summary>

@@ -120,6 +120,13 @@ internal sealed class ProgressPage : UserControl
         var c = p.Copy;
         if (c.BytesTotal > 0)
             _bar.Value = (int)Math.Clamp(c.BytesDone * 1000 / c.BytesTotal, 0, 1000);
+        if (c.WaitingFor != null)
+        {
+            _file.Text = $"⚠  Laufwerk {c.WaitingFor} ist nicht erreichbar – bitte Kabel/Anschluss prüfen. ByteBote wartet und macht automatisch weiter …";
+            _file.ForeColor = Theme.Error;
+            return;
+        }
+        _file.ForeColor = Theme.Muted;
         _file.Text = c.CurrentFile ?? "";
 
         double now = _clock.Elapsed.TotalSeconds;
@@ -183,7 +190,17 @@ internal sealed class ProgressPage : UserControl
                             File.Exists(Path.Combine(ProgramsItem.Dir(_backupRoot), ProgramsItem.WingetFile));
 
         var duration = Format.Duration(_result.Finished - _result.Started);
-        if (_result.Cancelled)
+        if (_result.AbortReason != null)
+        {
+            _status.Text = "Unterbrochen – Festplatte nicht erreichbar";
+            _status.ForeColor = Theme.Error;
+            _step.Text = _result.AbortReason + "\n\n" + (_isRestore
+                ? "Festplatte wieder anschließen und die Wiederherstellung erneut starten – bereits übertragene Dateien werden übersprungen."
+                : "Festplatte wieder anschließen, „Alten PC sichern“ erneut starten und dasselbe Ziel wählen – ByteBote bietet dann an, die Sicherung fortzusetzen. Bereits kopierte Dateien werden übersprungen.");
+            _report.Visible = _result.ReportPath != null && File.Exists(_result.ReportPath);
+            _folder.Visible = false;
+        }
+        else if (_result.Cancelled)
         {
             _status.Text = "Abgebrochen";
             _status.ForeColor = Theme.Error;

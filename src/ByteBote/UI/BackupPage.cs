@@ -350,6 +350,25 @@ internal sealed class BackupPage : UserControl
         string backupRoot = Path.Combine(target, BackupManifest.RootFolderName,
             $"{Format.SafeFileName(Environment.MachineName)}_{Format.SafeFileName(profile.UserName)}_{DateTime.Now:yyyy-MM-dd_HH-mm}");
 
+        // Unterbrochene Sicherung (z. B. Festplatte getrennt) fortsetzen?
+        long alreadySaved = 0;
+        var resumable = await Task.Run(() => BackupService.FindResumable(target, Environment.MachineName, profile.UserName));
+        if (resumable is { } res)
+        {
+            var answer = MessageBox.Show(this,
+                $"Auf dem Ziel liegt eine unvollständige Sicherung dieses PCs (Benutzer {profile.UserName}) vom {res.Manifest.CreatedAt:dd.MM.yyyy} um {res.Manifest.CreatedAt:HH:mm} Uhr " +
+                $"({Format.Bytes(res.Manifest.TotalBytes)} bereits gesichert).\n\n" +
+                "Fortsetzen? Bereits kopierte Dateien werden übersprungen – das geht viel schneller.\n\n" +
+                "Ja = fortsetzen\nNein = neue, separate Sicherung anlegen\nAbbrechen = zurück",
+                "Sicherung fortsetzen?", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel) return;
+            if (answer == DialogResult.Yes)
+            {
+                backupRoot = res.Root;
+                alreadySaved = res.Manifest.TotalBytes;
+            }
+        }
+
         // Sicherung darf nicht in einem der Quellordner liegen (Endlosschleife)
         foreach (var item in selected)
         {
@@ -366,9 +385,10 @@ internal sealed class BackupPage : UserControl
 
         long total = selected.Sum(i => _sizes.TryGetValue(i, out var m) ? m.Bytes : 0);
         long free = Ui.FreeSpace(target);
-        if (free >= 0 && total > free)
+        long needed = Math.Max(0, total - alreadySaved);
+        if (free >= 0 && needed > free)
         {
-            MessageBox.Show(this, $"Nicht genug Platz auf dem Ziel.\n\nBenötigt: {Format.Bytes(total)}\nFrei: {Format.Bytes(free)}",
+            MessageBox.Show(this, $"Nicht genug Platz auf dem Ziel.\n\nBenötigt: {Format.Bytes(needed)}\nFrei: {Format.Bytes(free)}",
                 "ByteBote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
