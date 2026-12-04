@@ -30,6 +30,8 @@ public sealed class CopyStats
     public long FilesCloudOnly { get; set; }
     public long FilesFailed { get; set; }
     public List<string> Errors { get; } = new();
+    /// <summary>AppData-Ordner, aus denen nur .pst-Dateien übernommen wurden.</summary>
+    public List<string> SkippedProgramData { get; } = new();
 
     public void AddError(string message)
     {
@@ -48,6 +50,8 @@ public sealed class CopyStats
         FilesFailed += other.FilesFailed;
         foreach (var e in other.Errors)
             if (Errors.Count < 2000) Errors.Add(e);
+        foreach (var d in other.SkippedProgramData)
+            if (SkippedProgramData.Count < 100) SkippedProgramData.Add(d);
     }
 }
 
@@ -58,6 +62,8 @@ public sealed class MeasureResult
     public long LargestFile { get; set; }
     public string? LargestFileName { get; set; }
     public long CloudOnlyFiles { get; set; }
+    /// <summary>Gefundene AppData-Ordner, die (bis auf .pst-Dateien) übersprungen werden.</summary>
+    public List<string> SkippedProgramData { get; } = new();
 }
 
 public readonly record struct CopyProgress(long BytesDone, long BytesTotal, long FilesDone, string? CurrentFile, string? WaitingFor = null);
@@ -119,7 +125,7 @@ public sealed class CopyEngine
         var result = new MeasureResult();
         foreach (var job in jobs)
         {
-            foreach (var (file, _) in Enumerate(job, null, ct))
+            foreach (var (file, _) in Enumerate(job, null, ct, dir => result.SkippedProgramData.Add(dir)))
             {
                 if (IsCloudOnly(file.Attributes))
                 {
@@ -161,7 +167,13 @@ public sealed class CopyEngine
                 _log?.Warn(msg);
             }
 
-            foreach (var (file, relative) in Enumerate(job, OnEnumerateError, _ct))
+            void OnProgramDataSkipped(string dir)
+            {
+                if (stats.SkippedProgramData.Count < 100) stats.SkippedProgramData.Add(dir);
+                _log?.Info($"AppData-Ordner übersprungen (nur .pst-Dateien daraus werden gesichert): {dir}");
+            }
+
+            foreach (var (file, relative) in Enumerate(job, OnEnumerateError, _ct, OnProgramDataSkipped))
             {
                 string dest = job.IsSingleFile ? job.Destination : Path.Combine(job.Destination, relative);
                 ProcessFile(file, dest, mode, stats);
@@ -171,7 +183,8 @@ public sealed class CopyEngine
         return stats;
     }
 
-    internal static IEnumerable<(FileInfo File, string Relative)> Enumerate(CopyJob job, Action<string>? onError, CancellationToken ct)
+    internal static IEnumerable<(FileInfo File, string Relative)> Enumerate(CopyJob job, Action<string>? onError, CancellationToken ct,
+        Action<string>? onProgramDataSkipped = null)
     {
         if (job.IsSingleFile)
         {
@@ -190,13 +203,14 @@ public sealed class CopyEngine
             RecurseSubdirectories = false,
             ReturnSpecialDirectories = false,
         };
-        var stack = new Stack<(DirectoryInfo Dir, string Relative)>();
-        stack.Push((root, ""));
+        bool skipProgramData = job.Filter?.SkipProgramData == true;
+        var stack = new Stack<(DirectoryInfo Dir, string Relative, bool InProgramData)>();
+        stack.Push((root, "", false));
 
         while (stack.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
-            var (dir, rel) = stack.Pop();
+            var (dir, rel, inProgramData) = stack.Pop();
             List<FileSystemInfo> entries;
             try
             {
@@ -209,7 +223,7 @@ public sealed class CopyEngine
             }
 
             // Unterordner in umgekehrter Reihenfolge auf den Stack, damit alphabetisch abgearbeitet wird
-            var subDirs = new List<(DirectoryInfo, string)>();
+            var subDirs = new List<(DirectoryInfo, string, bool)>();
             foreach (var entry in entries.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
             {
                 string childRel = rel.Length == 0 ? entry.Name : Path.Combine(rel, entry.Name);
@@ -217,10 +231,21 @@ public sealed class CopyEngine
                 {
                     if (IsLink(d)) continue;
                     if (job.Filter != null && job.Filter.IsDirExcluded(d.Name)) continue;
-                    subDirs.Add((d, childRel));
+                    bool childInProgramData = inProgramData;
+                    if (inProgramData)
+                    {
+                        if (PathFilter.IsProgramDataCacheDir(d.Name)) continue;
+                    }
+                    else if (skipProgramData && PathFilter.IsProgramDataDir(d.Name))
+                    {
+                        childInProgramData = true;
+                        onProgramDataSkipped?.Invoke(d.FullName);
+                    }
+                    subDirs.Add((d, childRel, childInProgramData));
                 }
                 else if (entry is FileInfo f)
                 {
+                    if (inProgramData && !PathFilter.KeepFromProgramData(f.Name)) continue;
                     if (StandardFilter.IsFileExcluded(f.Name)) continue;
                     if (job.Filter != null && job.Filter.IsFileExcluded(f.Name)) continue;
                     if (IsLink(f)) continue;

@@ -88,6 +88,10 @@ public static class BackupService
                 await item.BackupExtraAsync(ctx, r, ct);
                 var jobs = item.GetBackupJobs(profile, backupRoot).ToList();
                 if (jobs.Count > 0) r.Stats = engine.Run(jobs, ConflictMode.Overwrite);
+                var skipped = r.Stats.SkippedProgramData;
+                if (skipped.Count > 0)
+                    r.Notes.Add("AppData-Ordner übersprungen (Programmreste und Caches – nur Outlook-Datendateien .pst daraus gesichert): " +
+                                string.Join(", ", skipped.Take(5)) + (skipped.Count > 5 ? $" und {skipped.Count - 5} weitere" : ""));
             }
             catch (OperationCanceledException)
             {

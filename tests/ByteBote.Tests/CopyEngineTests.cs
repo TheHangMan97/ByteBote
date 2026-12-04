@@ -231,4 +231,53 @@ public sealed class CopyEngineTests : IDisposable
     {
         public void Report(T value) => action(value);
     }
+
+    [Fact]
+    public void SkipsAppDataInsideUserFoldersButKeepsPstFiles()
+    {
+        // Wie bei Manfred: alte Profilkopie auf dem Desktop
+        string old = Path.Combine("Manfred", "Users", "Alt");
+        Write(Path.Combine("Manfred", "Winter", "foto.jpg"), "bild");
+        Write(Path.Combine(old, "Documents", "brief.docx"), "brief");
+        Write(Path.Combine(old, "AppData", "Local", "Microsoft", "Windows", "INetCache", "x.dat"), "cache");
+        Write(Path.Combine(old, "AppData", "Local", "Microsoft", "Office", "16.0", "y.xml"), "office");
+        Write(Path.Combine(old, "AppData", "Local", "Microsoft", "Outlook", "archiv.pst"), "mails");
+
+        var job = new CopyJob(Src, Dst, new PathFilter { SkipProgramData = true });
+        var measured = CopyEngine.Measure([job], CancellationToken.None);
+        var stats = Engine().Run([job], ConflictMode.Overwrite);
+
+        Assert.Equal(3, measured.Files);
+        Assert.Single(measured.SkippedProgramData);
+        Assert.Equal(3, stats.FilesCopied);
+        Assert.Single(stats.SkippedProgramData);
+        Assert.True(File.Exists(Path.Combine(Dst, "Manfred", "Winter", "foto.jpg")));
+        Assert.True(File.Exists(Path.Combine(Dst, old, "Documents", "brief.docx")));
+        Assert.True(File.Exists(Path.Combine(Dst, old, "AppData", "Local", "Microsoft", "Outlook", "archiv.pst")));
+        Assert.False(Directory.Exists(Path.Combine(Dst, old, "AppData", "Local", "Microsoft", "Windows")));
+        Assert.False(Directory.Exists(Path.Combine(Dst, old, "AppData", "Local", "Microsoft", "Office")));
+    }
+
+    [Fact]
+    public void AppDataIsCopiedWhenOptionIsOff()
+    {
+        Write(Path.Combine("Alt", "AppData", "Local", "Temp", "x.tmp"), "x");
+        Write(Path.Combine("Alt", "AppData", "Roaming", "y.ini"), "y");
+
+        var stats = Engine().Run([new CopyJob(Src, Dst)], ConflictMode.Overwrite);
+
+        Assert.Equal(2, stats.FilesCopied);
+        Assert.Empty(stats.SkippedProgramData);
+    }
+
+    [Fact]
+    public void ExplicitlyChosenAppDataFolderIsNotSkipped()
+    {
+        // Wählt jemand selbst einen Ordner IN AppData, wird der vollständig gesichert
+        Write(Path.Combine("Einstellungen", "a.ini"), "a");
+
+        var stats = Engine().Run([new CopyJob(Src, Dst, new PathFilter { SkipProgramData = true })], ConflictMode.Overwrite);
+
+        Assert.Equal(1, stats.FilesCopied);
+    }
 }

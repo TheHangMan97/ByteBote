@@ -12,6 +12,32 @@ public sealed class PathFilter
     /// <summary>false = nur Dateien direkt im Quellordner, keine Unterordner.</summary>
     public bool Recursive { get; init; } = true;
 
+    /// <summary>
+    /// Unterordner namens „AppData“ (z. B. in einer alten Profilkopie auf dem Desktop) nicht komplett sichern:
+    /// Daraus werden nur Outlook-Datendateien (.pst) übernommen. Der Rest sind Caches und Programmreste,
+    /// die zehntausende kleine Dateien ausmachen und auf dem neuen PC nichts nützen.
+    /// </summary>
+    public bool SkipProgramData { get; init; }
+
+    /// <summary>Diese Dateien werden aus übersprungenen AppData-Ordnern trotzdem mitgenommen.</summary>
+    public static readonly string[] ProgramDataKeepExtensions = [".pst"];
+
+    /// <summary>Reine Cache-Ordner in AppData – werden bei <see cref="SkipProgramData"/> gar nicht erst durchsucht.</summary>
+    private static readonly HashSet<string> CacheDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "INetCache", "Temporary Internet Files", "INetCookies", "WebCache", "Temp", "Cache", "Code Cache", "GPUCache",
+        "CrashDumps", "D3DSCache", "Packages", "Service Worker", "IECompatCache", "IECompatUaCache",
+    };
+
+    public static bool IsProgramDataDir(string name) => name.Equals("AppData", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Innerhalb eines übersprungenen AppData-Ordners: Unterordner gar nicht erst durchsuchen?</summary>
+    public static bool IsProgramDataCacheDir(string name) => CacheDirs.Contains(name);
+
+    /// <summary>Innerhalb eines übersprungenen AppData-Ordners: Datei trotzdem mitnehmen?</summary>
+    public static bool KeepFromProgramData(string fileName) =>
+        ProgramDataKeepExtensions.Contains(Path.GetExtension(fileName), StringComparer.OrdinalIgnoreCase);
+
     public PathFilter ExcludeDirs(params string[] names)
     {
         foreach (var n in names) _excludedDirs.Add(n);

@@ -1,7 +1,16 @@
 namespace ByteBote.Core.Items;
 
+/// <summary>Gemeinsame Basis für Ordner, die als normale Dateien gesichert werden.</summary>
+public abstract class FolderItem : MigrationItem
+{
+    /// <summary>AppData-Unterordner (z. B. alte Profilkopien) überspringen – nur .pst-Dateien daraus mitnehmen.</summary>
+    public bool SkipProgramData { get; set; } = true;
+
+    protected PathFilter? BackupFilter => SkipProgramData ? new PathFilter { SkipProgramData = true } : null;
+}
+
 /// <summary>Ein Windows-Benutzerordner (Desktop, Dokumente …).</summary>
-public sealed class KnownFolderItem : MigrationItem
+public sealed class KnownFolderItem : FolderItem
 {
     private readonly KnownFolder _folder;
     private readonly string _subFolder;
@@ -32,7 +41,7 @@ public sealed class KnownFolderItem : MigrationItem
 
     public override IEnumerable<CopyJob> GetBackupJobs(UserProfile profile, string backupRoot)
     {
-        yield return new CopyJob(profile.GetFolder(_folder), Path.Combine(backupRoot, "Dateien", _subFolder));
+        yield return new CopyJob(profile.GetFolder(_folder), Path.Combine(backupRoot, "Dateien", _subFolder), BackupFilter);
     }
 
     public override IEnumerable<CopyJob> GetRestoreJobs(RestoreContext ctx)
@@ -50,7 +59,7 @@ public sealed class KnownFolderItem : MigrationItem
 }
 
 /// <summary>Ein vom Benutzer zusätzlich gewählter Ordner, z. B. C:\Fotos.</summary>
-public sealed class CustomFolderItem : MigrationItem
+public sealed class CustomFolderItem : FolderItem
 {
     private readonly string _folderName;
     private readonly string? _oldProfilePath;
@@ -77,7 +86,7 @@ public sealed class CustomFolderItem : MigrationItem
 
     public override IEnumerable<CopyJob> GetBackupJobs(UserProfile profile, string backupRoot)
     {
-        yield return new CopyJob(OriginalPath, Path.Combine(backupRoot, "Dateien", "Weitere", _folderName));
+        yield return new CopyJob(OriginalPath, Path.Combine(backupRoot, "Dateien", "Weitere", _folderName), BackupFilter);
     }
 
     public override IEnumerable<CopyJob> GetRestoreJobs(RestoreContext ctx)

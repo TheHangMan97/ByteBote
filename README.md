@@ -60,6 +60,9 @@ Am Ende öffnet sich jeweils ein **HTML-Bericht** mit Übersicht, Problemen und 
 - Am neuen PC wird **nichts gelöscht**: Vorhandene Browser-/Mailprofile werden umbenannt (`… .vor-ByteBote-Datum`), bei
   normalen Dateien bestimmt man selbst, ob vorhandene Dateien überschrieben werden (Standard: nur fehlende und neuere).
 - Geöffnete/gesperrte Dateien werden übersprungen und im Bericht aufgelistet, Verknüpfungen (Junctions) nicht verfolgt.
+- **AppData-Ordner innerhalb von Desktop, Dokumente & Co.** (typisch: Kopie eines alten Benutzerordners auf dem Desktop)
+  werden standardmäßig übersprungen – sie bestehen fast nur aus Caches und Programmresten mit zehntausenden kleinen Dateien.
+  Outlook-Datendateien (`.pst`) daraus werden trotzdem gesichert. Abschaltbar per Haken auf der Sicherungsseite.
 - Während des Kopierens geht der PC nicht in den Standby.
 - **Festplatte kurz getrennt?** ByteBote wartet bis zu 2 Minuten, bis sie wieder da ist, und macht dann automatisch weiter.
   Bleibt sie weg, wird sauber abgebrochen – beim nächsten Start bietet ByteBote an, die **Sicherung fortzusetzen**

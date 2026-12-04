@@ -14,6 +14,15 @@ internal sealed class BackupPage : UserControl
     private readonly Label _summary;
     private readonly Label _warning;
     private readonly Button _start = Ui.Primary("Sicherung starten  →");
+    private readonly CheckBox _skipAppData = new()
+    {
+        Text = "AppData-Ordner in den Datei-Ordnern überspringen – spart viel Zeit (.pst-Dateien werden trotzdem gesichert)",
+        Checked = true,
+        AutoSize = true,
+        Font = Theme.Base,
+        ForeColor = Theme.Text,
+        Margin = new Padding(0, Ui.S(4), 0, 0),
+    };
     private readonly Dictionary<MigrationItem, MeasureResult> _sizes = new();
     private readonly HashSet<MigrationItem> _available = new();
     private readonly List<CustomFolderItem> _custom = new();
@@ -59,6 +68,11 @@ internal sealed class BackupPage : UserControl
         var all = Ui.Secondary("Alle auswählen");
         var none = Ui.Secondary("Nichts auswählen");
         Ui.AddFull(layout, Ui.Flow(addFolder, all, none));
+        Ui.AddFull(layout, _skipAppData);
+        new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_skipAppData,
+            "Liegt z. B. auf dem Desktop eine Kopie eines alten Benutzerordners, enthält dessen AppData-Ordner\n" +
+            "oft zehntausende Cache- und Programmdateien. Die nützen auf dem neuen PC nichts und machen die Sicherung sehr langsam.\n" +
+            "Browser, Outlook und Thunderbird werden davon unabhängig über ihre eigenen Bereiche gesichert.");
 
         _summary = Ui.Text("", Theme.Heading);
         Ui.AddFull(layout, _summary);
@@ -84,6 +98,7 @@ internal sealed class BackupPage : UserControl
                 e.NewValue = CheckState.Unchecked;
         };
         _list.ItemChecked += (_, _) => { if (!_loading) UpdateSummary(); };
+        _skipAppData.CheckedChanged += (_, _) => ApplySkipAppData();
         _start.Click += async (_, _) => await StartAsync();
 
         Load += (_, _) =>
@@ -179,8 +194,31 @@ internal sealed class BackupPage : UserControl
         _ = MeasureAsync(profile);
     }
 
+    private void ApplySkipAppData()
+    {
+        var profile = SelectedProfile;
+        if (profile == null) return;
+        var folders = _list.Items.Cast<ListViewItem>().Select(l => l.Tag).OfType<FolderItem>().ToList();
+        foreach (var f in folders)
+        {
+            f.SkipProgramData = _skipAppData.Checked;
+            if (!_available.Contains(f)) continue;
+            _sizes.Remove(f);
+            SetSizeText(f, "wird berechnet …", null);
+            var lvi = Find(f);
+            if (lvi != null)
+            {
+                lvi.SubItems[2].Text = f.Hint ?? f.Description;
+                lvi.SubItems[2].ForeColor = f.Hint != null ? Theme.Warning : lvi.ForeColor;
+            }
+        }
+        UpdateSummary();
+        _ = MeasureAsync(profile, folders.Where(_available.Contains).ToList());
+    }
+
     private void AddListItem(MigrationItem item, UserProfile profile)
     {
+        if (item is FolderItem folder) folder.SkipProgramData = _skipAppData.Checked;
         bool available;
         try { available = item.IsAvailable(profile); } catch { available = false; }
         if (available) _available.Add(item);
@@ -235,7 +273,13 @@ internal sealed class BackupPage : UserControl
 
     private void SetSize(MigrationItem item, MeasureResult m)
     {
-        string extra = m.CloudOnlyFiles > 0 ? $"{Format.Number(m.CloudOnlyFiles)} Dateien nur in OneDrive (werden nicht kopiert)" : "";
+        var notes = new List<string>();
+        if (m.CloudOnlyFiles > 0) notes.Add($"{Format.Number(m.CloudOnlyFiles)} Dateien nur in OneDrive (werden nicht kopiert)");
+        if (m.SkippedProgramData.Count > 0)
+            notes.Add(m.SkippedProgramData.Count == 1
+                ? $"AppData-Ordner übersprungen: {m.SkippedProgramData[0]}"
+                : $"{m.SkippedProgramData.Count} AppData-Ordner übersprungen");
+        string extra = string.Join(" · ", notes);
         SetSizeText(item, Format.Bytes(m.Bytes), extra);
     }
 
